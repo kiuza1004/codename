@@ -1,6 +1,6 @@
-export const APP_VERSION = 'v2.4.2 CARD FIT';
-export const APP_BUILD_DATE = '2026-11-26 22:48 KST';
-export const APP_CHANGELOG = '카드 높이 10% 확장 및 공개 카드 CLEAR 스탬프 카드 내부 정렬 완벽 피팅';
+export const APP_VERSION = 'v2.5.0 MULTI SYNC';
+export const APP_BUILD_DATE = '2026-12-05 KST';
+export const APP_CHANGELOG = '다인 멀티플레이 카드판·턴 100% 실시간 동기화 및 초대 링크 자동 참가 전환';
 
 const CAREER_STORAGE_KEY = 'codenames_argon_career_v2';
 
@@ -46,23 +46,41 @@ export const getAgentRankTitle = (wins: number): string => {
 
 export const forceCacheReload = () => {
   if (typeof window !== 'undefined') {
+    const navigateReload = () => {
+      const url = new URL(window.location.href);
+      url.searchParams.set('v', Date.now().toString());
+      window.location.replace(url.toString());
+    };
+
     try {
-      const careerBackup = localStorage.getItem(CAREER_STORAGE_KEY);
+      const preservedKeys = [
+        CAREER_STORAGE_KEY,
+        'codenames_game_archives_v1',
+        'codenames_player_name',
+      ];
+      const backups = new Map<string, string>();
+      preservedKeys.forEach((key) => {
+        const val = localStorage.getItem(key);
+        if (val !== null) backups.set(key, val);
+      });
+
       localStorage.clear();
       sessionStorage.clear();
-      if (careerBackup) {
-        localStorage.setItem(CAREER_STORAGE_KEY, careerBackup);
-      }
+
+      backups.forEach((val, key) => {
+        localStorage.setItem(key, val);
+      });
+
       if ('caches' in window) {
-        caches.keys().then((names) => {
-          names.forEach((name) => caches.delete(name));
-        });
+        caches
+          .keys()
+          .then((names) => Promise.all(names.map((name) => caches.delete(name))))
+          .finally(navigateReload);
+        return;
       }
     } catch {
       // ignore
     }
-    const url = new URL(window.location.href);
-    url.searchParams.set('v', Date.now().toString());
-    window.location.replace(url.toString());
+    navigateReload();
   }
 };

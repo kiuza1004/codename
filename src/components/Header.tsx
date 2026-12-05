@@ -9,6 +9,9 @@ interface HeaderProps {
   gameMode?: GameMode;
   playerRemaining: number;
   opponentRemaining: number;
+  redCount?: number;
+  blueCount?: number;
+  isSpectator?: boolean;
   soundEnabled: boolean;
   onToggleSound: () => void;
   ttsEnabled: boolean;
@@ -27,6 +30,9 @@ export const Header: React.FC<HeaderProps> = ({
   gameMode = 'word',
   playerRemaining,
   opponentRemaining,
+  redCount,
+  blueCount,
+  isSpectator = false,
   soundEnabled,
   onToggleSound,
   ttsEnabled,
@@ -38,8 +44,8 @@ export const Header: React.FC<HeaderProps> = ({
   onOpenArchive,
   isMultiplayerActive = false,
 }) => {
-  const redRemaining = playerTeam === 'red' ? playerRemaining : opponentRemaining;
-  const blueRemaining = playerTeam === 'blue' ? playerRemaining : opponentRemaining;
+  const redRemaining = typeof redCount === 'number' ? redCount : (playerTeam === 'red' ? playerRemaining : opponentRemaining);
+  const blueRemaining = typeof blueCount === 'number' ? blueCount : (playerTeam === 'blue' ? playerRemaining : opponentRemaining);
 
   const diffLabel = {
     easy: '초급',
@@ -135,10 +141,12 @@ export const Header: React.FC<HeaderProps> = ({
           <div className="flex items-center gap-1.5 flex-wrap">
             {/* 레드팀 스코어 */}
             <div className={`flex items-center gap-1 px-2 py-0.2 rounded-md transition-all whitespace-nowrap ${
-              playerTeam === 'red' ? 'bg-red-500/20 border border-red-500/40 text-red-400 font-bold' : 'text-slate-400 bg-slate-900/60 border border-slate-800'
+              !isSpectator && playerTeam === 'red' ? 'bg-red-500/20 border border-red-500/40 text-red-400 font-bold' : 'text-slate-400 bg-slate-900/60 border border-slate-800'
             }`}>
               <span className="w-1.5 h-1.5 rounded-full bg-red-500 animate-pulse shrink-0"></span>
-              <span className="text-[10px] uppercase font-mono tracking-wider">RED {playerTeam === 'red' ? '(내팀)' : '(상대)'}</span>
+              <span className="text-[10px] uppercase font-mono tracking-wider">
+                RED {isSpectator ? '' : playerTeam === 'red' ? '(내팀)' : '(상대)'}
+              </span>
               <span className="text-xs sm:text-sm font-black font-mono text-red-400 ml-0.5">{redRemaining}</span>
             </div>
 
@@ -146,10 +154,12 @@ export const Header: React.FC<HeaderProps> = ({
 
             {/* 블루팀 스코어 */}
             <div className={`flex items-center gap-1 px-2 py-0.2 rounded-md transition-all whitespace-nowrap ${
-              playerTeam === 'blue' ? 'bg-blue-500/20 border border-blue-500/40 text-blue-400 font-bold' : 'text-slate-400 bg-slate-900/60 border border-slate-800'
+              !isSpectator && playerTeam === 'blue' ? 'bg-blue-500/20 border border-blue-500/40 text-blue-400 font-bold' : 'text-slate-400 bg-slate-900/60 border border-slate-800'
             }`}>
               <span className="w-1.5 h-1.5 rounded-full bg-blue-500 animate-pulse shrink-0"></span>
-              <span className="text-[10px] uppercase font-mono tracking-wider">BLUE {playerTeam === 'blue' ? '(내팀)' : '(상대)'}</span>
+              <span className="text-[10px] uppercase font-mono tracking-wider">
+                BLUE {isSpectator ? '' : playerTeam === 'blue' ? '(내팀)' : '(상대)'}
+              </span>
               <span className="text-xs sm:text-sm font-black font-mono text-blue-400 ml-0.5">{blueRemaining}</span>
             </div>
 

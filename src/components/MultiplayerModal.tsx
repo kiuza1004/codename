@@ -1,17 +1,21 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { RoomPlayer, PlayerRole } from '../types/multiplayer';
-import { GameMode } from '../types/game';
-import { Users, Copy, Check, Play, UserPlus, Shield, Bot, Eye, Radio, X } from 'lucide-react';
+import { Difficulty, GameMode } from '../types/game';
+import { Users, Copy, Check, Play, UserPlus, Shield, Bot, Eye, Radio, X, LogOut, AlertTriangle } from 'lucide-react';
 
 interface MultiplayerModalProps {
   isOpen: boolean;
   onClose: () => void;
   roomId: string;
+  roomGameMode?: GameMode;
+  roomDifficulty?: Difficulty;
   isHost: boolean;
   players: RoomPlayer[];
   localPlayer: RoomPlayer | null;
   onSelectRole: (role: PlayerRole) => void;
   onToggleAiFill: (role: PlayerRole, enabled: boolean) => void;
+  onUpdateRoomSettings?: (mode: GameMode, difficulty: Difficulty) => void;
+  onLeaveRoom?: () => void;
   onStartGame: () => void;
   onCreateRoom: (roomId: string, playerName: string, mode: GameMode) => void;
   onJoinRoom: (roomId: string, playerName: string) => void;
@@ -23,24 +27,50 @@ export const MultiplayerModal: React.FC<MultiplayerModalProps> = ({
   isOpen,
   onClose,
   roomId,
+  roomGameMode = 'word',
+  roomDifficulty = 'normal',
   isHost,
   players,
   localPlayer,
   onSelectRole,
   onToggleAiFill,
+  onUpdateRoomSettings,
+  onLeaveRoom,
   onStartGame,
   onCreateRoom,
   onJoinRoom,
   isConnected,
   connectionStatus,
 }) => {
-  const [tab, setTab] = useState<'create' | 'join'>('create');
-  const [inputRoomId, setInputRoomId] = useState('');
+  const [tab, setTab] = useState<'create' | 'join'>(() => (roomId && !isConnected ? 'join' : 'create'));
+  const [inputRoomId, setInputRoomId] = useState(() => (roomId && !isConnected ? roomId.toUpperCase() : ''));
   const [playerName, setPlayerName] = useState(() => localStorage.getItem('codenames_player_name') || '요원_' + Math.floor(100 + Math.random() * 900));
   const [selectedMode, setSelectedMode] = useState<GameMode>('word');
   const [copied, setCopied] = useState(false);
 
+  // 초대 링크(?room=XXXX)로 진입 시 자동으로 '기존 작전실 참가' 탭 전환 및 코드 채움
+  useEffect(() => {
+    if (!isConnected && roomId) {
+      setTab('join');
+      setInputRoomId(roomId.toUpperCase());
+    }
+  }, [isConnected, roomId]);
+
   if (!isOpen) return null;
+
+  const humanPlayers = players.filter(p => !p.isAi);
+  const humanCount = humanPlayers.length;
+  const isStatusError = connectionStatus.includes('오류') || connectionStatus.includes('실패') || connectionStatus.includes('찾을 수 없') || connectionStatus.includes('초과') || connectionStatus.includes('확인하세요');
+
+  const handleConfirmStart = () => {
+    if (humanCount < 2) {
+      const proceedAlone = window.confirm(
+        '현재 작전실에 다른 사람 참가자가 아직 입장하지 않았습니다 (현재 1명).\n상대방이 초대 링크에서 [작전실 참여하기]를 눌러야 함께 같은 카드로 플레이할 수 있습니다.\n\n빈자리를 모두 AI로 채워 혼자 시작하시겠습니까?'
+      );
+      if (!proceedAlone) return;
+    }
+    onStartGame();
+  };
 
   const handleCopyCode = () => {
     if (!roomId) return;
@@ -180,6 +210,11 @@ export const MultiplayerModal: React.FC<MultiplayerModalProps> = ({
               ) : (
                 /* 방 참가 양식 */
                 <form onSubmit={handleJoin} className="flex flex-col gap-4">
+                  {roomId && (
+                    <div className="p-2.5 rounded-xl bg-indigo-950/70 border border-indigo-400/50 text-indigo-200 text-xs font-mono">
+                      초대받은 작전실 코드 <strong className="text-cyan-300">[{roomId}]</strong>가 자동 입력되었습니다. 아래 <strong>[작전실 참여하기]</strong>를 눌러 합류하세요.
+                    </div>
+                  )}
                   <div>
                     <label className="block text-xs font-mono font-bold text-slate-300 mb-1">작전실 6자리 코드</label>
                     <input
@@ -203,7 +238,7 @@ export const MultiplayerModal: React.FC<MultiplayerModalProps> = ({
               )}
 
               {connectionStatus && (
-                <div className="text-center text-xs font-mono text-cyan-400 animate-pulse">
+                <div className={`text-center text-xs font-mono font-bold ${isStatusError ? 'text-rose-400' : 'text-cyan-400 animate-pulse'}`}>
                   {connectionStatus}
                 </div>
               )}
@@ -211,22 +246,121 @@ export const MultiplayerModal: React.FC<MultiplayerModalProps> = ({
           ) : (
             /* 2단계: 대기실 로비 (역할 선택 및 준비) */
             <div className="flex flex-col gap-4">
-              {/* 상단 룸 코드 및 초대 링크 복사 */}
+              {/* 상단 룸 코드, 초대 링크 복사 및 방 나가기 */}
               <div className="p-3 sm:p-4 rounded-2xl bg-slate-950 border border-cyan-500/40 flex flex-wrap items-center justify-between gap-3 shadow-inner">
                 <div>
-                  <span className="text-[11px] font-mono text-slate-400 block">기밀 작전실 코드</span>
-                  <span className="text-xl sm:text-2xl font-black font-mono tracking-widest text-cyan-300">
-                    {roomId}
-                  </span>
+                  <span className="text-[11px] font-mono text-slate-400 block">기밀 작전실 코드 (함께할 참가자와 동일한 코드여야 합니다)</span>
+                  <div className="flex items-center gap-2.5 flex-wrap mt-0.5">
+                    <span className="text-xl sm:text-2xl font-black font-mono tracking-widest text-cyan-300">
+                      {roomId}
+                    </span>
+                    <span className={`px-2 py-0.5 rounded-full text-[11px] font-mono font-bold border flex items-center gap-1 ${
+                      humanCount >= 2
+                        ? 'bg-emerald-950/80 border-emerald-500/50 text-emerald-300'
+                        : 'bg-amber-950/80 border-amber-500/50 text-amber-300'
+                    }`}>
+                      {humanCount >= 2 ? (
+                        <span>● 실제 접속 {humanCount}명 ({humanPlayers.map(p => p.name).join(', ')})</span>
+                      ) : (
+                        <>
+                          <AlertTriangle className="w-3 h-3 text-amber-400 shrink-0" />
+                          <span>현재 나 혼자 접속 중 (1명) — 참가자 입장 대기</span>
+                        </>
+                      )}
+                    </span>
+                  </div>
                 </div>
-                <button
-                  type="button"
-                  onClick={handleCopyCode}
-                  className="px-3.5 py-2 rounded-xl bg-cyan-900/60 hover:bg-cyan-800 text-cyan-200 border border-cyan-500/50 text-xs font-mono font-bold flex items-center gap-1.5 transition-all shadow-sm active:scale-95"
-                >
-                  {copied ? <Check className="w-4 h-4 text-emerald-400" /> : <Copy className="w-4 h-4" />}
-                  <span>{copied ? '초대 링크 복사됨!' : '초대 링크 복사'}</span>
-                </button>
+                <div className="flex items-center gap-2 flex-wrap">
+                  <button
+                    type="button"
+                    onClick={handleCopyCode}
+                    className="px-3.5 py-2 rounded-xl bg-cyan-900/60 hover:bg-cyan-800 text-cyan-200 border border-cyan-500/50 text-xs font-mono font-bold flex items-center gap-1.5 transition-all shadow-sm active:scale-95"
+                  >
+                    {copied ? <Check className="w-4 h-4 text-emerald-400" /> : <Copy className="w-4 h-4" />}
+                    <span>{copied ? '초대 링크 복사됨!' : '초대 링크 복사'}</span>
+                  </button>
+                  {onLeaveRoom && (
+                    <button
+                      type="button"
+                      onClick={onLeaveRoom}
+                      title="방 연결을 종료하고 1인 모드로 돌아갑니다"
+                      className="px-3 py-2 rounded-xl bg-rose-950/60 hover:bg-rose-900 text-rose-300 border border-rose-500/40 text-xs font-mono font-bold flex items-center gap-1.5 transition-all active:scale-95"
+                    >
+                      <LogOut className="w-4 h-4" />
+                      <span>방 나가기</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {/* 공통 작전 설정 바 (방장은 즉시 변경 가능, 참가자는 실시간 확인) */}
+              <div className="p-3 rounded-2xl bg-slate-900/80 border border-slate-800 flex flex-wrap items-center justify-between gap-2 text-xs font-mono">
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  <span className="text-slate-400 font-bold">카드 모드:</span>
+                  {isHost && onUpdateRoomSettings ? (
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => onUpdateRoomSettings('word', roomDifficulty)}
+                        className={`px-2.5 py-1 rounded-lg border font-bold transition-all ${
+                          roomGameMode === 'word'
+                            ? 'bg-cyan-950 border-cyan-400 text-cyan-300'
+                            : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-white'
+                        }`}
+                      >
+                        📝 낱말 5×5
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onUpdateRoomSettings('picture', roomDifficulty)}
+                        className={`px-2.5 py-1 rounded-lg border font-bold transition-all ${
+                          roomGameMode === 'picture'
+                            ? 'bg-purple-950 border-purple-400 text-purple-300'
+                            : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-white'
+                        }`}
+                      >
+                        🎨 그림 5×4
+                      </button>
+                    </div>
+                  ) : (
+                    <span className={`px-2.5 py-1 rounded-lg border font-bold ${
+                      roomGameMode === 'picture'
+                        ? 'bg-purple-950 border-purple-400/60 text-purple-300'
+                        : 'bg-cyan-950 border-cyan-400/60 text-cyan-300'
+                    }`}>
+                      {roomGameMode === 'picture' ? '🎨 그림 5×4 (20장)' : '📝 낱말 5×5 (25장)'}
+                    </span>
+                  )}
+                </div>
+
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  <span className="text-slate-400 font-bold">AI 난이도:</span>
+                  {isHost && onUpdateRoomSettings ? (
+                    <div className="flex items-center gap-1">
+                      {(['easy', 'normal', 'hard'] as Difficulty[]).map((diff) => {
+                        const label = diff === 'easy' ? '초급' : diff === 'normal' ? '중급' : '고급';
+                        return (
+                          <button
+                            key={diff}
+                            type="button"
+                            onClick={() => onUpdateRoomSettings(roomGameMode, diff)}
+                            className={`px-2 py-1 rounded-lg border font-bold transition-all ${
+                              roomDifficulty === diff
+                                ? 'bg-amber-950 border-amber-400 text-amber-300'
+                                : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-white'
+                            }`}
+                          >
+                            {label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  ) : (
+                    <span className="px-2.5 py-1 rounded-lg border bg-amber-950/60 border-amber-500/40 text-amber-300 font-bold">
+                      {roomDifficulty === 'easy' ? '초급' : roomDifficulty === 'normal' ? '중급' : '고급'}
+                    </span>
+                  )}
+                </div>
               </div>
 
               {/* 역할 배정 그리드 */}
@@ -253,7 +387,7 @@ export const MultiplayerModal: React.FC<MultiplayerModalProps> = ({
                     >
                       <div className="flex items-center gap-2">
                         <span className="font-bold text-red-300">팀장:</span>
-                        <span>{getPlayerInRole('red_spymaster')?.name || '(공석 - 클릭하여 선택)'}</span>
+                        <span>{getAllInRole('red_spymaster').map(p => p.name).join(', ') || '(공석 - 클릭하여 선택)'}</span>
                       </div>
                       {isHost && (
                         <button
@@ -318,7 +452,7 @@ export const MultiplayerModal: React.FC<MultiplayerModalProps> = ({
                     >
                       <div className="flex items-center gap-2">
                         <span className="font-bold text-blue-300">팀장:</span>
-                        <span>{getPlayerInRole('blue_spymaster')?.name || '(공석 - 클릭하여 선택)'}</span>
+                        <span>{getAllInRole('blue_spymaster').map(p => p.name).join(', ') || '(공석 - 클릭하여 선택)'}</span>
                       </div>
                       {isHost && (
                         <button
@@ -388,11 +522,11 @@ export const MultiplayerModal: React.FC<MultiplayerModalProps> = ({
               {isHost ? (
                 <button
                   type="button"
-                  onClick={onStartGame}
+                  onClick={handleConfirmStart}
                   className="w-full py-3.5 rounded-2xl bg-gradient-to-r from-emerald-500 via-cyan-600 to-blue-600 hover:brightness-110 text-white font-bold text-base shadow-xl shadow-cyan-950/60 flex items-center justify-center gap-2 transition-all active:scale-95"
                 >
                   <Play className="w-5 h-5" />
-                  <span>작전 개시 (게임 시작)</span>
+                  <span>작전 개시 (게임 시작 · 접속 {humanCount}명)</span>
                 </button>
               ) : (
                 <div className="p-3 rounded-2xl bg-slate-900/80 border border-slate-800 text-center text-xs font-mono text-cyan-300">

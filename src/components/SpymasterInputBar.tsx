@@ -7,6 +7,7 @@ interface SpymasterInputBarProps {
   disabled: boolean;
   team: 'red' | 'blue';
   onGetAiSuggestion?: () => Hint | null;
+  unrevealedWords?: string[];
 }
 
 export const SpymasterInputBar: React.FC<SpymasterInputBarProps> = ({
@@ -14,6 +15,7 @@ export const SpymasterInputBar: React.FC<SpymasterInputBarProps> = ({
   disabled,
   team,
   onGetAiSuggestion,
+  unrevealedWords = [],
 }) => {
   const [word, setWord] = useState('');
   const [count, setCount] = useState<number>(2);
@@ -30,6 +32,15 @@ export const SpymasterInputBar: React.FC<SpymasterInputBarProps> = ({
     }
     if (trimmed.includes(' ')) {
       setError('코드네임 정식 규칙상 힌트는 띄어쓰기 없는 단일 단어여야 합니다.');
+      return;
+    }
+
+    const normalizedHint = trimmed.replace(/\s+/g, '').toLowerCase();
+    const matchedBoardWord = unrevealedWords.find(
+      (bw) => bw.replace(/\s+/g, '').toLowerCase() === normalizedHint
+    );
+    if (matchedBoardWord) {
+      setError(`보드의 미공개 카드 단어("${matchedBoardWord}")는 그대로 힌트로 사용할 수 없습니다.`);
       return;
     }
 

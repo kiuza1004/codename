@@ -66,6 +66,8 @@ class P2PVoiceManager {
           iceServers: [
             { urls: 'stun:stun.l.google.com:19302' },
             { urls: 'stun:stun1.l.google.com:19302' },
+            { urls: 'stun:stun2.l.google.com:19302' },
+            { urls: 'stun:stun.cloudflare.com:3478' },
           ],
         },
       });
@@ -123,15 +125,30 @@ class P2PVoiceManager {
           iceServers: [
             { urls: 'stun:stun.l.google.com:19302' },
             { urls: 'stun:stun1.l.google.com:19302' },
+            { urls: 'stun:stun2.l.google.com:19302' },
+            { urls: 'stun:stun.cloudflare.com:3478' },
           ],
         },
       });
+
+      let settled = false;
+      const connectTimeout = window.setTimeout(() => {
+        if (!settled) {
+          settled = true;
+          this.onStatusCallback?.('error', '작전실 응답 시간이 초과되었습니다. 방 코드를 다시 확인하세요.');
+          this.cleanup();
+          reject(new Error('Connection timeout'));
+        }
+      }, 12000);
 
       this.peer.on('open', () => {
         const hostPeerId = `cn_room_${this.roomId}_host`;
         const conn = this.peer!.connect(hostPeerId, { reliable: true });
 
-        conn.on('open', () => {
+        const handleConnOpen = () => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(connectTimeout);
           this.dataConnections.set(hostPeerId, conn);
           this.onStatusCallback?.('connected');
 
@@ -151,20 +168,31 @@ class P2PVoiceManager {
           }
 
           resolve();
-        });
+        };
+
+        if (conn.open) {
+          handleConnOpen();
+        } else {
+          conn.on('open', handleConnOpen);
+        }
 
         conn.on('data', (data) => {
           this.handleIncomingData(data);
         });
 
         conn.on('close', () => {
+          clearTimeout(connectTimeout);
           this.onStatusCallback?.('disconnected', '호스트와의 연결이 끊어졌습니다.');
           this.cleanup();
         });
 
         conn.on('error', (err) => {
-          this.onStatusCallback?.('error', '방에 접속할 수 없습니다. 번호를 확인하세요.');
-          reject(err);
+          if (!settled) {
+            settled = true;
+            clearTimeout(connectTimeout);
+            this.onStatusCallback?.('error', '방에 접속할 수 없습니다. 번호를 확인하세요.');
+            reject(err);
+          }
         });
       });
 
@@ -173,9 +201,17 @@ class P2PVoiceManager {
         this.setupMediaCall(call);
       });
 
-      this.peer.on('error', (err) => {
+      this.peer.on('error', (err: any) => {
         console.error('Peer guest error:', err);
-        this.onStatusCallback?.('error', `방 접속 실패: ${err.type}`);
+        if (!settled) {
+          settled = true;
+          clearTimeout(connectTimeout);
+        }
+        if (err?.type === 'peer-unavailable') {
+          this.onStatusCallback?.('error', '해당 코드의 작전실을 찾을 수 없습니다. 방장이 먼저 방을 개설했는지 확인하세요.');
+        } else {
+          this.onStatusCallback?.('error', `방 접속 실패: ${err?.type || '네트워크 오류'}`);
+        }
         reject(err);
       });
     });
@@ -183,18 +219,26 @@ class P2PVoiceManager {
 
   // 데이터 연결 설정 (호스트 측)
   private setupDataConnection(conn: DataConnection) {
-    conn.on('open', () => {
+    this.dataConnections.set(conn.peer, conn);
+
+    const handleOpen = () => {
       this.dataConnections.set(conn.peer, conn);
 
       // 새 참가자에게 현재 플레이어 목록 동기화
-      this.sendP2PMessage({
+      this.sendToPeer(conn.peer, {
         type: 'PLAYER_UPDATE',
         senderId: this.localPlayer!.id,
         senderName: this.localPlayer!.name,
         payload: { players: Array.from(this.players.values()) },
         timestamp: Date.now(),
       });
-    });
+    };
+
+    if (conn.open) {
+      handleOpen();
+    } else {
+      conn.on('open', handleOpen);
+    }
 
     conn.on('data', (data) => {
       this.handleIncomingData(data);
@@ -207,8 +251,10 @@ class P2PVoiceManager {
     conn.on('close', () => {
       this.dataConnections.delete(conn.peer);
       this.players.delete(conn.peer);
-      this.notifyPlayersUpdate();
+      this.stopRemoteAudio(conn.peer);
+      this.mediaCalls.delete(conn.peer);
       if (this.isHost) {
+        this.broadcastPlayersList();
         this.broadcast({
           type: 'ROOM_LEAVE',
           senderId: conn.peer,
@@ -216,6 +262,8 @@ class P2PVoiceManager {
           payload: { peerId: conn.peer },
           timestamp: Date.now(),
         });
+      } else {
+        this.notifyPlayersUpdate();
       }
     });
   }
@@ -226,22 +274,52 @@ class P2PVoiceManager {
       const msg: P2PMessage = typeof data === 'string' ? JSON.parse(data) : data;
 
       if (msg.type === 'ROOM_JOIN' && msg.payload?.player) {
-        this.players.set(msg.payload.player.id, msg.payload.player);
+        const joinedPlayer = msg.payload.player as RoomPlayer;
+        if (this.isHost && joinedPlayer.role !== 'spectator') {
+          this.players.delete(`ai_${joinedPlayer.role}`);
+        }
+        this.players.set(joinedPlayer.id, joinedPlayer);
         this.notifyPlayersUpdate();
         if (this.isHost) {
           this.broadcastPlayersList();
         }
+        if (this.localStream) {
+          this.connectVoiceToPeers();
+        }
+      } else if (msg.type === 'ROOM_LEAVE' && msg.payload?.peerId) {
+        const leftId = msg.payload.peerId as string;
+        this.players.delete(leftId);
+        this.stopRemoteAudio(leftId);
+        this.mediaCalls.delete(leftId);
+        this.notifyPlayersUpdate();
       } else if (msg.type === 'PLAYER_UPDATE' && msg.payload?.players) {
         this.players.clear();
         (msg.payload.players as RoomPlayer[]).forEach(p => this.players.set(p.id, p));
+        if (this.localPlayer && this.players.has(this.localPlayer.id)) {
+          this.localPlayer = this.players.get(this.localPlayer.id)!;
+        }
         this.notifyPlayersUpdate();
+        if (this.localStream) {
+          this.connectVoiceToPeers();
+        }
       } else if (msg.type === 'ROLE_SELECT' && msg.payload?.peerId && msg.payload?.role) {
+        const newRole = msg.payload.role as PlayerRole;
         const player = this.players.get(msg.payload.peerId);
         if (player) {
-          player.role = msg.payload.role;
+          player.role = newRole;
+          if (this.isHost && newRole !== 'spectator') {
+            this.players.delete(`ai_${newRole}`);
+          }
           this.notifyPlayersUpdate();
           if (this.isHost) this.broadcastPlayersList();
         }
+      } else if ((msg.type === 'START_GAME' || msg.type === 'SYNC_BOARD') && Array.isArray(msg.payload?.players)) {
+        this.players.clear();
+        (msg.payload.players as RoomPlayer[]).forEach(p => this.players.set(p.id, p));
+        if (this.localPlayer && this.players.has(this.localPlayer.id)) {
+          this.localPlayer = this.players.get(this.localPlayer.id)!;
+        }
+        this.notifyPlayersUpdate();
       } else if (msg.type === 'VOICE_SPEAKING') {
         const player = this.players.get(msg.senderId);
         if (player) {
@@ -296,6 +374,31 @@ class P2PVoiceManager {
     }
   }
 
+  // 모든 인간 참가자에게 음성 스트림 연결 (3~4인 이상 다자간 보이스 지원)
+  private connectVoiceToPeers() {
+    if (!this.peer || !this.localStream) return;
+    const targetIds = new Set<string>();
+    this.dataConnections.forEach((_conn, peerId) => targetIds.add(peerId));
+    this.players.forEach((p) => {
+      if (!p.isAi && p.id !== this.localPlayer?.id) {
+        targetIds.add(p.id);
+      }
+    });
+
+    targetIds.forEach((peerId) => {
+      if (this.peer && this.localStream && !this.mediaCalls.has(peerId)) {
+        try {
+          const call = this.peer.call(peerId, this.localStream);
+          if (call) {
+            this.setupMediaCall(call);
+          }
+        } catch (e) {
+          console.warn('Voice call attempt failed for peer:', peerId, e);
+        }
+      }
+    });
+  }
+
   // 🎙️ 로컬 마이크 켜기 / 보이스 룸 활성화
   public async enableVoice(): Promise<MediaStream | null> {
     try {
@@ -310,13 +413,8 @@ class P2PVoiceManager {
         video: false,
       });
 
-      // 모든 연결된 피어에게 오디오 call 시도
-      this.dataConnections.forEach((_conn, peerId) => {
-        if (this.peer && !this.mediaCalls.has(peerId)) {
-          const call = this.peer.call(peerId, this.localStream!);
-          this.setupMediaCall(call);
-        }
-      });
+      // 모든 연결된 참가자에게 오디오 call 시도
+      this.connectVoiceToPeers();
 
       // 발언 감지 루프 시작
       this.startSpeechDetection();
@@ -329,6 +427,35 @@ class P2PVoiceManager {
     } catch (e) {
       console.warn('Microphone access denied or error:', e);
       return null;
+    }
+  }
+
+  // 🎙️ 로컬 마이크 끄기 / 보이스 스트림 종료
+  public disableVoice() {
+    if (this.speechCheckInterval) {
+      clearInterval(this.speechCheckInterval);
+      this.speechCheckInterval = null;
+    }
+    if (this.audioContext) {
+      try {
+        this.audioContext.close();
+      } catch {
+        // ignore
+      }
+      this.audioContext = null;
+      this.analyser = null;
+    }
+    if (this.localStream) {
+      this.localStream.getTracks().forEach((track) => track.stop());
+      this.localStream = null;
+    }
+    this.mediaCalls.forEach((call) => call.close());
+    this.mediaCalls.clear();
+    if (this.localPlayer) {
+      this.localPlayer.isSpeaking = false;
+      this.localPlayer.isMuted = false;
+      this.broadcastVoiceStatus(false, false);
+      this.notifyPlayersUpdate();
     }
   }
 
@@ -418,6 +545,14 @@ class P2PVoiceManager {
   public selectRole(role: PlayerRole) {
     if (!this.localPlayer) return;
     this.localPlayer.role = role;
+    if (this.players.has(this.localPlayer.id)) {
+      this.players.get(this.localPlayer.id)!.role = role;
+    }
+    if (this.isHost && role !== 'spectator') {
+      this.players.delete(`ai_${role}`);
+      this.broadcastPlayersList();
+      return;
+    }
     this.notifyPlayersUpdate();
 
     this.sendP2PMessage({
@@ -449,6 +584,32 @@ class P2PVoiceManager {
     this.broadcastPlayersList();
   }
 
+  // 게임 시작 직전 공석 AI 일괄 배치 및 중복 AI 제거 (단일 브로드캐스트)
+  public prepareStandardRolesWithAi(standardRoles: { role: PlayerRole; name: string }[]): RoomPlayer[] {
+    if (!this.isHost) return this.getPlayers();
+    const currentList = Array.from(this.players.values());
+    standardRoles.forEach(({ role, name }) => {
+      const aiId = `ai_${role}`;
+      const hasHuman = currentList.some(p => p.role === role && !p.isAi);
+      const hasAny = currentList.some(p => p.role === role);
+      if (!hasAny) {
+        this.players.set(aiId, {
+          id: aiId,
+          name: `${name} (AI)`,
+          role,
+          isHost: false,
+          isMuted: false,
+          isSpeaking: false,
+          isAi: true,
+        });
+      } else if (hasHuman) {
+        this.players.delete(aiId);
+      }
+    });
+    this.broadcastPlayersList();
+    return this.getPlayers();
+  }
+
   // 메시지 전송
   public sendP2PMessage(msg: P2PMessage) {
     const serialized = JSON.stringify(msg);
@@ -459,6 +620,14 @@ class P2PVoiceManager {
       if (hostConn && hostConn.open) {
         hostConn.send(serialized);
       }
+    }
+  }
+
+  // 특정 피어에게만 메시지 전송 (호스트 -> 중도 참가자 보드 동기화 등)
+  public sendToPeer(peerId: string, msg: P2PMessage) {
+    const conn = this.dataConnections.get(peerId);
+    if (conn && conn.open) {
+      conn.send(JSON.stringify(msg));
     }
   }
 

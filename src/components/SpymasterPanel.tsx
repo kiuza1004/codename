@@ -7,6 +7,8 @@ interface SpymasterPanelProps {
   hintHistory: Hint[];
   turn: TurnPhase;
   playerTeam: TeamColor;
+  activeTeamOverride?: TeamColor;
+  viewerTeam?: TeamColor | null;
   statusMessage: string;
   combo?: number;
   guessesLeft?: number;
@@ -19,6 +21,8 @@ export const SpymasterPanel: React.FC<SpymasterPanelProps> = ({
   hintHistory,
   turn,
   playerTeam,
+  activeTeamOverride,
+  viewerTeam,
   statusMessage,
   combo = 0,
   guessesLeft = 0,
@@ -31,14 +35,29 @@ export const SpymasterPanel: React.FC<SpymasterPanelProps> = ({
   const isOpponentTurn = turn === 'opponent_turn';
   const isThinking = turn === 'spymaster_thinking';
 
-  const activeTeam: TeamColor = isOpponentTurn ? (playerTeam === 'red' ? 'blue' : 'red') : playerTeam;
-  const teamLabel = isOpponentTurn
+  const activeTeam: TeamColor = activeTeamOverride
+    ? activeTeamOverride
+    : isOpponentTurn
+    ? (playerTeam === 'red' ? 'blue' : 'red')
+    : playerTeam;
+
+  const isRemoteOpponentTurn = activeTeamOverride
+    ? viewerTeam !== null && viewerTeam !== undefined && activeTeam !== viewerTeam
+    : isOpponentTurn;
+
+  const teamLabel = activeTeamOverride
+    ? viewerTeam === null || viewerTeam === undefined
+      ? (activeTeam === 'red' ? 'RED 작전팀' : 'BLUE 작전팀')
+      : activeTeam === viewerTeam
+      ? (activeTeam === 'red' ? '아군 레드' : '아군 블루')
+      : (activeTeam === 'red' ? '상대 레드' : '상대 블루')
+    : isOpponentTurn
     ? (playerTeam === 'red' ? '상대 블루' : '상대 레드')
     : (playerTeam === 'red' ? '아군 레드' : '아군 블루');
 
   return (
     <div className={`w-full rounded-xl border px-2.5 py-1.5 sm:px-3 sm:py-2 shadow-sm transition-all my-0.5 ${
-      isOpponentTurn
+      isRemoteOpponentTurn
         ? (activeTeam === 'red' ? 'bg-[#1a0f14]/95 border-red-500/50' : 'bg-[#0f1422]/95 border-blue-500/50')
         : 'bg-[#121725]/95 border-slate-700/70'
     }`}>
@@ -52,12 +71,12 @@ export const SpymasterPanel: React.FC<SpymasterPanelProps> = ({
               <Bot className="w-3 h-3 animate-pulse" />
             </div>
             <span className={`absolute -bottom-0.5 -right-0.5 w-1.5 h-1.5 rounded-full border border-slate-950 ${
-              isPlayerTurn ? 'bg-emerald-500 animate-ping' : isOpponentTurn ? 'bg-amber-500 animate-pulse' : 'bg-cyan-500'
+              isPlayerTurn ? 'bg-emerald-500 animate-ping' : isRemoteOpponentTurn ? 'bg-amber-500 animate-pulse' : 'bg-cyan-500'
             }`}></span>
           </div>
 
           <span className="text-[11px] font-mono font-black text-slate-200">
-            {isOpponentTurn ? '상대 팀장 힌트' : '팀장 힌트'}
+            {isRemoteOpponentTurn ? '상대 팀장 힌트' : '팀장 힌트'}
           </span>
           <span className={`text-[9px] font-mono px-1.5 py-0.2 rounded-full uppercase font-bold border ${
             activeTeam === 'red' ? 'bg-red-950/80 border-red-500/40 text-red-300' : 'bg-blue-950/80 border-blue-500/40 text-blue-300'
@@ -140,7 +159,7 @@ export const SpymasterPanel: React.FC<SpymasterPanelProps> = ({
         {isThinking && (
           <span className="text-cyan-400 flex items-center gap-1 truncate">
             <Radio className="w-3 h-3 animate-spin shrink-0" />
-            <span className="truncate">팀장이 키카드를 분석하여 최적의 암호단어를 도출하고 있습니다...</span>
+            <span className="truncate">{statusMessage || '팀장이 키카드를 분석하여 최적의 암호단어를 도출하고 있습니다...'}</span>
           </span>
         )}
         {isOpponentTurn && (
@@ -150,7 +169,7 @@ export const SpymasterPanel: React.FC<SpymasterPanelProps> = ({
           </span>
         )}
         {isPlayerTurn && (
-          <span className="text-emerald-400 flex items-center gap-1 truncate">
+          <span className={`${isRemoteOpponentTurn ? 'text-amber-400' : 'text-emerald-400'} flex items-center gap-1 truncate`}>
             <Target className="w-3 h-3 shrink-0" />
             <span className="truncate font-mono">{statusMessage}</span>
           </span>

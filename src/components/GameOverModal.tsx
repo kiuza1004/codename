@@ -5,6 +5,10 @@ import { Trophy, AlertTriangle, RefreshCw, Key, CheckCircle2, ShieldAlert, Skull
 interface GameOverModalProps {
   winner: TeamColor | 'assassin_loss' | null;
   playerTeam: TeamColor;
+  assassinTeam?: TeamColor | null;
+  isSpectator?: boolean;
+  isMultiplayer?: boolean;
+  isHost?: boolean;
   cards: CardItem[];
   stats: GameStats;
   hintHistory: Hint[];
@@ -14,6 +18,10 @@ interface GameOverModalProps {
 export const GameOverModal: React.FC<GameOverModalProps> = ({
   winner,
   playerTeam,
+  assassinTeam = null,
+  isSpectator = false,
+  isMultiplayer = false,
+  isHost = false,
   cards,
   stats,
   hintHistory,
@@ -22,8 +30,9 @@ export const GameOverModal: React.FC<GameOverModalProps> = ({
   const [showKeycard, setShowKeycard] = useState(true);
   const [showHintReview, setShowHintReview] = useState(true);
 
-  const isVictory = winner === playerTeam;
-  const isAssassinLoss = winner === 'assassin_loss';
+  const isVictory = isSpectator ? winner === 'red' || winner === 'blue' : winner === playerTeam;
+  const isAssassinLoss = winner === 'assassin_loss' || (!isSpectator && assassinTeam !== null && assassinTeam === playerTeam);
+  const isOpponentHitAssassin = !isSpectator && isVictory && assassinTeam !== null && assassinTeam !== playerTeam;
 
   // 플레이어가 직접 밝힌 카드 집합
   const revealedCardMap = new Map<string, CardItem>();
@@ -60,15 +69,23 @@ export const GameOverModal: React.FC<GameOverModalProps> = ({
           </div>
 
           <h2 className="text-xl sm:text-3xl font-black tracking-wide font-mono">
-            {isVictory && <span className="text-yellow-400">MISSION ACCOMPLISHED!</span>}
-            {!isVictory && isAssassinLoss && <span className="text-red-500">ASSASSIN ELIMINATED!</span>}
-            {!isVictory && !isAssassinLoss && <span className="text-red-400">MISSION COMPROMISED!</span>}
+            {isSpectator && (winner === 'red' || winner === 'blue') && (
+              <span className={winner === 'red' ? 'text-red-400' : 'text-blue-400'}>
+                {winner.toUpperCase()} TEAM VICTORY!
+              </span>
+            )}
+            {!isSpectator && isVictory && <span className="text-yellow-400">MISSION ACCOMPLISHED!</span>}
+            {!isSpectator && !isVictory && isAssassinLoss && <span className="text-red-500">ASSASSIN ELIMINATED!</span>}
+            {!isSpectator && !isVictory && !isAssassinLoss && <span className="text-red-400">MISSION COMPROMISED!</span>}
           </h2>
 
           <p className="text-xs sm:text-sm text-slate-300 font-medium mt-1">
-            {isVictory && '모든 아군 요원과 비밀 접선에 성공하여 작전에서 최종 승리했습니다!'}
-            {isAssassinLoss && '암살자 카드를 지목하여 본부가 즉시 발각되었습니다. (암살 패배)'}
-            {!isVictory && !isAssassinLoss && '상대 팀이 모든 요원을 먼저 확보하여 작전에서 패배했습니다.'}
+            {isSpectator && assassinTeam && `${assassinTeam.toUpperCase()} 팀이 암살자 카드를 지목하여 ${winner?.toUpperCase()} 팀이 최종 승리했습니다!`}
+            {isSpectator && !assassinTeam && `${winner?.toUpperCase()} 팀이 모든 요원을 먼저 확보하여 작전에 최종 승리했습니다!`}
+            {!isSpectator && isVictory && isOpponentHitAssassin && `상대 팀(${assassinTeam?.toUpperCase()})이 암살자 카드를 지목하여 아군이 최종 승리했습니다!`}
+            {!isSpectator && isVictory && !isOpponentHitAssassin && '모든 아군 요원과 비밀 접선에 성공하여 작전에서 최종 승리했습니다!'}
+            {!isSpectator && !isVictory && isAssassinLoss && '암살자 카드를 지목하여 본부가 즉시 발각되었습니다. (암살 패배)'}
+            {!isSpectator && !isVictory && !isAssassinLoss && '상대 팀이 모든 요원을 먼저 확보하여 작전에서 패배했습니다.'}
           </p>
 
           {/* Argon 작전 등급 배지 */}
@@ -237,7 +254,11 @@ export const GameOverModal: React.FC<GameOverModalProps> = ({
             className="flex-1 py-3.5 sm:py-4 rounded-2xl bg-gradient-to-r from-cyan-500 via-blue-600 to-indigo-600 text-white font-black text-sm sm:text-base tracking-wider flex items-center justify-center gap-2 shadow-xl shadow-cyan-600/30 hover:brightness-110 active:scale-[0.99] transition-all"
           >
             <RefreshCw className="w-5 h-5" />
-            <span>새 작전 도전하기</span>
+            <span>
+              {isMultiplayer
+                ? (isHost ? '대기실로 전원 복귀 (다음 작전 준비)' : '대기실로 복귀')
+                : '새 작전 도전하기'}
+            </span>
           </button>
         </div>
       </div>
